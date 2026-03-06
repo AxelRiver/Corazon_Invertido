@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <title>Corazón para ti ❤️</title>
+  <meta name="author" content="zero → mejorado">
+  <style>
+    html, body {
+      height: 100%;
+      margin: 0;
+      padding: 0;
+      background: #0d0015;
+      font-family: system-ui, -apple-system, sans-serif;
+      overflow: hidden;
+      touch-action: manipulation;
+    }
+
+    canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+
+    .container {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      z-index: 10;
+      pointer-events: none;
+    }
+
+    .heart-text {
+      font-size: clamp(2.2rem, 7vw, 5.5rem);
+      font-weight: 800;
+      color: #ff4d94;
+      text-shadow: 
+        0 0 10px #ff4d94,
+        0 0 30px #ff4d94,
+        0 0 60px #ff007a;
+      animation: pulseText 3s ease-in-out infinite;
+      margin-bottom: 40px;
+      pointer-events: all;
+      user-select: none;
+      cursor: pointer;
+    }
+
+    @keyframes pulseText {
+      0%,100% { transform: scale(1);   opacity: 0.92; }
+      50%     { transform: scale(1.07); opacity: 1;   }
+    }
+
+    .heart-glow {
+      position: absolute;
+      width: 260px;
+      height: 260px;
+      background: radial-gradient(circle at 30% 30%, #ff6ec7, #ff007a 40%, transparent 70%);
+      border-radius: 50%;
+      filter: blur(40px);
+      opacity: 0;
+      transform: scale(0.5);
+      pointer-events: none;
+      z-index: 5;
+      transition: all 0.0s;
+    }
+
+    .heart-glow.active {
+      opacity: 0.7;
+      transform: scale(1.4);
+      transition: 
+        opacity 1.2s ease-out,
+        transform 1.2s ease-out;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="container">
+    <div class="heart-text" id="heartMessage">Estoy aquí contigo</div>
+    <div class="heart-glow" id="glow"></div>
+  </div>
+
+  <canvas id="pinkboard"></canvas>
+
+  <!-- Audio -->
+  <audio id="mySong" loop>
+    <source src="1.mp3" type="audio/mpeg">
+    Tu navegador no soporta audio :(
+  </audio>
+
+  <script>
+    // ── Audio ────────────────────────────────────────
+    const audio = document.getElementById("mySong");
+    
+    // Intentar reproducir (muchos navegadores bloquean autoplay sin interacción)
+    function tryPlay() {
+      audio.play().catch(() => {
+        // Esperamos primer toque para reproducir
+        document.body.addEventListener('click', () => {
+          audio.play().catch(e => console.log("Audio aún bloqueado", e));
+        }, { once: true });
+      });
+    }
+    tryPlay();
+
+    // ── Configuración partículas ─────────────────────
+    const settings = {
+      particles: {
+        length: 12000,
+        duration: 4.2,
+        velocity: 95,
+        effect: -1.4,
+        size: 9,
+      },
+    };
+
+    // Polyfill requestAnimationFrame (ya lo tenías, lo dejamos)
+    (function() {
+      let lastTime = 0;
+      const vendors = ['ms', 'moz', 'webkit', 'o'];
+      for(let x = 0; x < vendors.length && !window.requestAnimationFrame; ++x) {
+        window.requestAnimationFrame = window[vendors[x]+'RequestAnimationFrame'];
+        window.cancelAnimationFrame = 
+          window[vendors[x]+'CancelAnimationFrame'] || 
+          window[vendors[x]+'CancelRequestAnimationFrame'];
+      }
+      if (!window.requestAnimationFrame)
+        window.requestAnimationFrame = function(callback) {
+          const currTime = Date.now();
+          const timeToCall = Math.max(0, 16 - (currTime - lastTime));
+          const id = setTimeout(() => callback(currTime + timeToCall), timeToCall);
+          lastTime = currTime + timeToCall;
+          return id;
+        };
+      if (!window.cancelAnimationFrame)
+        window.cancelAnimationFrame = id => clearTimeout(id);
+    }());
+
+    class Point {
+      constructor(x=0, y=0) { this.x = x; this.y = y; }
+      clone() { return new Point(this.x, this.y); }
+      length(len) {
+        if (len === undefined) return Math.hypot(this.x, this.y);
+        this.normalize();
+        this.x *= len; this.y *= len;
+        return this;
+      }
+      normalize() {
+        const len = this.length();
+        if (len > 0) { this.x /= len; this.y /= len; }
+        return this;
+      }
+    }
+
+    class Particle {
+      constructor() {
+        this.position = new Point();
+        this.velocity = new Point();
+        this.acceleration = new Point();
+        this.age = 0;
+      }
+      initialize(x, y, dx, dy) {
+        this.position.x = x; this.position.y = y;
+        this.velocity.x = dx; this.velocity.y = dy;
+        this.acceleration.x = dx * settings.particles.effect;
+        this.acceleration.y = dy * settings.particles.effect;
+        this.age = 0;
+      }
+      update(dt) {
+        this.position.x += this.velocity.x * dt;
+        this.position.y += this.velocity.y * dt;
+        this.velocity.x += this.acceleration.x * dt;
+        this.velocity.y += this.acceleration.y * dt;
+        this.age += dt;
+      }
+      draw(ctx, img) {
+        const progress = this.age / settings.particles.duration;
+        const ease = t => --t * t * t + 1; // easeOutCubic
+        const size = img.width * ease(progress);
+        ctx.globalAlpha = 1 - progress;
+        ctx.drawImage(img,
+          this.position.x - size/2,
+          this.position.y - size/2,
+          size, size);
+      }
+    }
+
+    class ParticlePool {
+      constructor(length) {
+        this.particles = Array(length).fill().map(() => new Particle());
+        this.firstActive = 0;
+        this.firstFree = 0;
+        this.duration = settings.particles.duration;
+      }
+      add(x, y, dx, dy) {
+        const p = this.particles[this.firstFree];
+        p.initialize(x, y, dx, dy);
+        this.firstFree = (this.firstFree + 1) % this.particles.length;
+        if (this.firstActive === this.firstFree)
+          this.firstActive = (this.firstActive + 1) % this.particles.length;
+      }
+      update(dt) {
+        let i = this.firstActive;
+        while (i !== this.firstFree) {
+          const p = this.particles[i];
+          p.update(dt);
+          if (p.age >= this.duration) {
+            this.firstActive = (this.firstActive + 1) % this.particles.length;
+          }
+          i = (i + 1) % this.particles.length;
+        }
+      }
+      draw(ctx, img) {
+        let i = this.firstActive;
+        while (i !== this.firstFree) {
+          this.particles[i].draw(ctx, img);
+          i = (i + 1) % this.particles.length;
+        }
+      }
+    }
+
+    // ── Canvas & Animación principal ─────────────────
+    const canvas = document.getElementById("pinkboard");
+    const ctx = canvas.getContext("2d");
+    const particles = new ParticlePool(settings.particles.length);
+    const particleRate = settings.particles.length / settings.particles.duration;
+    let time = null;
+
+    // Efecto brillo y cambio de color
+    let hue = 330; // magenta inicial
+    const glow = document.getElementById("glow");
+
+    function createHeartImage() {
+      const size = settings.particles.size;
+      const c = document.createElement("canvas");
+      c.width = c.height = size;
+      const cx = c.getContext("2d");
+
+      cx.save();
+      cx.translate(size/2, size/2);
+      cx.scale(size/350, size/350);
+
+      cx.beginPath();
+      let t = -Math.PI;
+      let p = heartPoint(t);
+      cx.moveTo(p.x, p.y);
+      while (t < Math.PI) {
+        t += 0.01;
+        p = heartPoint(t);
+        cx.lineTo(p.x, p.y);
+      }
+      cx.closePath();
+      cx.fillStyle = `hsl(${hue}, 90%, 55%)`;
+      cx.fill();
+      cx.restore();
+
+      const img = new Image();
+      img.src = c.toDataURL();
+      return img;
+    }
+
+    function heartPoint(t) {
+      return new Point(
+        160 * Math.pow(Math.sin(t), 3),
+        130 * Math.cos(t) -
+        50 * Math.cos(2*t) -
+        20 * Math.cos(3*t) -
+        10 * Math.cos(4*t) + 25
+      );
+    }
+
+    let heartImg = createHeartImage();
+
+    function render() {
+      requestAnimationFrame(render);
+
+      const now = Date.now() / 1000;
+      const dt = now - (time ?? now);
+      time = now;
+
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      // Generar partículas
+      const amount = particleRate * dt * 1.1;
+      for (let i = 0; i < amount; i++) {
+        const t = Math.PI - 2 * Math.PI * Math.random();
+        const pos = heartPoint(t);
+        const dir = pos.clone().length(settings.particles.velocity * (0.7 + Math.random()*0.6));
+        particles.add(
+          canvas.width/2 + pos.x,
+          canvas.height/2 - pos.y,
+          dir.x,
+          -dir.y
+        );
+      }
+
+      particles.update(dt);
+      particles.draw(ctx, heartImg);
+    }
+
+    function resize() {
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+    }
+
+    // Interacción ────────────────
+    let clickCount = 0;
+
+    document.addEventListener('click', e => {
+      // Primer click → reproducir audio (por políticas de navegadores)
+      if (clickCount === 0) {
+        audio.muted = false;
+        audio.play().catch(()=>{});
+      }
+
+      clickCount++;
+
+      // Cambio de color
+      hue = (hue + 42) % 360;
+      heartImg = createHeartImage();
+
+      // Brillo
+      glow.style.left = e.clientX + 'px';
+      glow.style.top  = e.clientY + 'px';
+      glow.classList.remove('active');
+      void glow.offsetWidth; // forzar reflow
+      glow.classList.add('active');
+    });
+
+    // Inicio
+    window.addEventListener('resize', resize);
+    setTimeout(() => {
+      resize();
+      render();
+    }, 50);
+    
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('/service-worker.js')
+        .then(registration => {
+          console.log('Service Worker registrado con éxito:', registration.scope);
+        })
+        .catch(error => {
+          console.log('Fallo al registrar Service Worker:', error);
+        });
+    });
+  }
+</script>
+  </script>
+</body>
+</html>
